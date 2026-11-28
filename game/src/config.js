@@ -52,4 +52,15 @@ export const ZONES = [
   { from: 225, to: 300, name: 'KITCHEN WINDOW', sky: '#ff9a3c', wall: '#7a4a30', light: 'oven' },
 ];
 
+// Fork gates: the climb splits into two shafts. LEFT is the shortcut
+// (steeper, fewer hazards, corn only); RIGHT is the loot shaft (feather
+// and pie, but knives and ovens guard it). Picking a side is a real
+// choice: the shortcut is safer, the loot shaft feeds the combo and the
+// feather that makes the top reachable. The shafts rejoin at a wide
+// reunion beam above each fork.
+export const FORKS = [
+  { from: 100, to: 140, name: 'HAYLOFT FORK', left: 'SHORTCUT', right: 'LOOT' },
+  { from: 200, to: 240, name: 'RAFTERS FORK', left: 'LEDGE', right: 'OVEN FLUE' },
+];
+
 export const STEP = 1 / 60;

@@ -2,7 +2,7 @@
 // fire, the knives and ovens, the HUD and the title / pause / end screens.
 // World y grows upward; the canvas is flipped once per frame so the climb
 // reads bottom-to-top, and text is drawn afterwards in screen space.
-import { CLIMB_METRES, FARMER, PLAYER, PX_PER_METRE, VIEW, WORLD_TOP, ZONES } from './config.js';
+import { CLIMB_METRES, FARMER, FORKS, PLAYER, PX_PER_METRE, VIEW, WORLD_TOP, ZONES } from './config.js';
 import { climbMetres, farmerGapMetres, zoneAt } from './world.js';
 
 export const SCREEN_TITLE = 'title';
@@ -162,6 +162,16 @@ export function drawFarmer(ctx, x, y, scale, t, lunging) {
 function drawPlatform(ctx, platform, t) {
   const top = platform.y + platform.h;
   ctx.save();
+  // Fork shafts fly a pennant: green for the shortcut, orange for loot.
+  if (platform.route) {
+    ctx.fillStyle = platform.route === 'left' ? '#7ac74f' : '#ffb13c';
+    ctx.beginPath();
+    ctx.moveTo(platform.x + platform.w / 2, top + 26);
+    ctx.lineTo(platform.x + platform.w / 2 + 22, top + 34);
+    ctx.lineTo(platform.x + platform.w / 2, top + 42);
+    ctx.closePath();
+    ctx.fill();
+  }
   if (platform.kind === 'floor') {
     ctx.fillStyle = '#8a5a2e';
     ctx.fillRect(platform.x, -60, platform.w, 86);
@@ -335,6 +345,35 @@ function drawHud(ctx, world) {
   ctx.fillStyle = '#ffffff';
   ctx.font = '700 16px system-ui, sans-serif';
   ctx.fillText(gap < 3 ? 'HE IS RIGHT BEHIND YOU!' : `${gap} m BEHIND YOU`, VIEW.width - 314, 74);
+  // Farmer HEAT meter, bottom left: noise draws Bram faster, hiding
+  // cools him down. At 75+ he rages and climbs much faster.
+  const heat = world.heat || 0;
+  const heatWord = heat >= 75 ? 'RAGE!' : heat >= 45 ? 'HUNTING' : heat >= 20 ? 'SUSPICIOUS' : 'CALM';
+  ctx.fillStyle = 'rgba(20,12,6,0.55)';
+  roundRect(ctx, 18, VIEW.height - 104, 300, 56, 14);
+  ctx.fill();
+  ctx.fillStyle = heat >= 75 ? '#e8452c' : '#ffb13c';
+  ctx.font = '900 18px system-ui, sans-serif';
+  ctx.fillText(`FARMER HEAT  ${heatWord}`, 34, VIEW.height - 96);
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  roundRect(ctx, 34, VIEW.height - 70, 268, 14, 7);
+  ctx.fill();
+  ctx.fillStyle = heat >= 75 ? '#e8452c' : heat >= 45 ? '#ffb13c' : '#7ac74f';
+  roundRect(ctx, 34, VIEW.height - 70, 268 * (heat / 100), 14, 7);
+  ctx.fill();
+  // Fork banner, top centre: the choice is visible while it matters.
+  if (world.inFork && world.forkName) {
+    const fork = FORKS.find((f) => f.name === world.forkName);
+    const sideWord = world.route === 'left' ? '◀ SHORTCUT' : world.route === 'right' ? 'LOOT ▶' : 'PICK A SIDE';
+    ctx.fillStyle = 'rgba(20,12,6,0.65)';
+    roundRect(ctx, VIEW.width / 2 - 330, 108, 660, 40, 20);
+    ctx.fill();
+    ctx.fillStyle = '#ffe9a8';
+    ctx.font = '900 20px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${world.forkName} — LEFT: ${fork ? fork.left : ''}  •  RIGHT: ${fork ? fork.right : ''}  —  ${sideWord}`, VIEW.width / 2, 118);
+    ctx.textAlign = 'left';
+  }
   // Zone name, bottom centre.
   const zone = zoneAt(metres);
   ctx.fillStyle = 'rgba(20,12,6,0.5)';
@@ -410,8 +449,8 @@ function drawTitle(ctx, world, best) {
   ctx.font = '700 22px system-ui, sans-serif';
   ctx.fillText('← →  move      SPACE / ↑  jump (hold = higher)', VIEW.width / 2, 272);
   ctx.fillText('Feather = double jump      Corn = points', VIEW.width / 2, 310);
-  ctx.fillText('Climb 300 m to the kitchen window. Don\'t let Bram', VIEW.width / 2, 348);
-  ctx.fillText('catch you — and stay above the oven fire!', VIEW.width / 2, 376);
+  ctx.fillText('Forks: LEFT shortcut, RIGHT loot — noise raises', VIEW.width / 2, 348);
+  ctx.fillText('Bram\'s HEAT. Hide still and he searches, not chases!', VIEW.width / 2, 376);
   // Start button.
   ctx.fillStyle = '#e8452c';
   roundRect(ctx, VIEW.width / 2 - 220, 440, 440, 72, 36);
@@ -473,7 +512,7 @@ function drawEnd(ctx, world, best) {
   );
   // Stats card.
   ctx.fillStyle = 'rgba(20,12,6,0.6)';
-  roundRect(ctx, VIEW.width / 2 - 280, 250, 560, 170, 16);
+  roundRect(ctx, VIEW.width / 2 - 280, 250, 560, 196, 16);
   ctx.fill();
   ctx.fillStyle = '#ffe9a8';
   ctx.font = '900 34px system-ui, sans-serif';
@@ -482,6 +521,12 @@ function drawEnd(ctx, world, best) {
   ctx.font = '700 24px system-ui, sans-serif';
   ctx.fillText(`Height climbed: ${climbMetres(world)} m   •   Best combo: x${Math.max(1, world.bestCombo)}`, VIEW.width / 2, 330);
   ctx.fillText(`Best climb: ${best} m`, VIEW.width / 2, 368);
+  const routes = [...(world.routesTaken || [])].join('  •  ');
+  if (routes) {
+    ctx.fillStyle = '#8ad8ff';
+    ctx.font = '700 20px system-ui, sans-serif';
+    ctx.fillText(`Routes: ${routes}`, VIEW.width / 2, 404);
+  }
   // Restart button.
   ctx.fillStyle = '#e8452c';
   roundRect(ctx, VIEW.width / 2 - 220, 460, 440, 72, 36);
@@ -672,6 +717,20 @@ export function drawGame(ctx, world, screen, best) {
   if (farmer.y > world.cameraY - 200 && farmer.y < world.cameraY + VIEW.height + 200) {
     const blink = world.player.invuln > 0 && Math.floor(world.time * 12) % 2 === 0;
     if (!blink) drawFarmer(ctx, farmer.x + shakeX, toScreenY(farmer.y), 1, world.time, farmer.lunging);
+    // Bram's thought bubble: "?" while he searches for a hidden turkey,
+    // "!" when he rages or lunges.
+    const bubble = farmer.searching ? '?' : (world.heat >= 75 || farmer.lunging > 0 ? '!' : null);
+    if (bubble) {
+      ctx.fillStyle = bubble === '!' ? '#e8452c' : '#ffe9a8';
+      ctx.beginPath();
+      ctx.arc(farmer.x + 52 + shakeX, toScreenY(farmer.y) - 168, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = bubble === '!' ? '#ffffff' : '#5d2a10';
+      ctx.font = '900 30px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(bubble, farmer.x + 52 + shakeX, toScreenY(farmer.y) - 178);
+      ctx.textAlign = 'left';
+    }
   }
   const player = world.player;
   const blink = player.invuln > 0 && Math.floor(world.time * 12) % 2 === 0;

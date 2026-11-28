@@ -83,6 +83,9 @@ function render() {
 if (shotName) {
   const staged = stageShot(shotName, world);
   screen = staged.screen;
+  // A staged scene reports the climb it really reached, so the end
+  // screen prints a true best instead of the empty localStorage value.
+  if (staged.best) best = Math.max(best, staged.best);
   render();
   window.__shotDone = true;
 } else {

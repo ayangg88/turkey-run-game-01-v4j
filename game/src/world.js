@@ -2,7 +2,7 @@
 // fire, swinging carving knives, wall ovens, falling pumpkins and pickups.
 // Heights are metres above the barn floor; y grows upward, the camera
 // follows the turkey, and the farmer climbs after it.
-import { CLIMB_METRES, FARMER, FIRE, PLAYER, PX_PER_METRE, SCORE, SEED, STEP, VIEW, WORLD_TOP, ZONES } from './config.js';
+import { CLIMB_METRES, FARMER, FIRE, FORKS, PLAYER, PX_PER_METRE, SCORE, SEED, STEP, VIEW, WORLD_TOP, ZONES } from './config.js';
 import { mulberry32, range } from './random.js';
 import { sfx } from './audio.js';
 
@@ -28,9 +28,44 @@ export function createWorld() {
   let y = 118;
   let index = 0;
   let prevCentre = VIEW.width / 2;
+  let wasFork = false;
   while (y < WORLD_TOP - 120) {
     index += 1;
     const metres = y / PX_PER_METRE;
+    const fork = FORKS.find((f) => metres >= f.from && metres < f.to);
+    if (fork) {
+      // A fork row: two shafts side by side. LEFT is the shortcut
+      // (plain bales, corn), RIGHT is the loot shaft (feather/pie, but
+      // a knife guards it). Both shafts stay near the middle so either
+      // one can reach the reunion beam above the fork.
+      const leftW = range(rand, 150, 190);
+      const rightW = range(rand, 150, 190);
+      const leftX = 300 + range(rand, -30, 30);
+      const rightX = 790 + range(rand, -30, 30);
+      platforms.push({ x: leftX, y, w: leftW, h: 22, kind: 'bale', vx: 0, crumble: -1, route: 'left', fork: fork.name });
+      platforms.push({ x: rightX, y, w: rightW, h: 22, kind: 'bale', vx: 0, crumble: -1, route: 'right', fork: fork.name });
+      if (rand() < 0.85) pickups.push({ x: leftX + leftW / 2, y: y + 44, kind: 'corn', taken: false });
+      if (rand() < 0.8) pickups.push({ x: rightX + rightW / 2, y: y + 44, kind: rand() < 0.55 ? 'corn' : 'feather', taken: false });
+      if (rand() < 0.3) {
+        knives.push({
+          x: rightX + rightW / 2, y: y + 26, len: range(rand, 64, 90),
+          speed: range(rand, 1.1, 1.7), phase: rand() * Math.PI * 2, angle: 0,
+        });
+      }
+      prevCentre = VIEW.width / 2;
+      wasFork = true;
+      y += range(rand, 84, 116) + Math.min(20, metres * 0.1);
+      continue;
+    }
+    if (wasFork) {
+      // The reunion beam: one wide platform both shafts can reach,
+      // so the fork always rejoins instead of stranding a side.
+      platforms.push({ x: 290, y, w: 700, h: 18, kind: 'beam', vx: 0, crumble: -1 });
+      prevCentre = VIEW.width / 2;
+      wasFork = false;
+      y += range(rand, 84, 116) + Math.min(20, metres * 0.1);
+      continue;
+    }
     const count = rand() < 0.42 ? 2 : 1;
     let rowCentre = prevCentre;
     for (let c = 0; c < count; c += 1) {
@@ -86,13 +121,24 @@ export function createWorld() {
       hearts: PLAYER.hearts, invuln: 0, featherUntil: -1,
       face: 1, squash: 0, panicked: false,
     },
-    farmer: { x: VIEW.width / 2, y: -420, vx: 0, speed: FARMER.baseClimb, lunging: 0, phase: 0 },
+    farmer: { x: VIEW.width / 2, y: -420, vx: 0, speed: FARMER.baseClimb, lunging: 0, phase: 0, searching: false },
     fireY: -FIRE.startGapBelow,
     score: 0,
     combo: 0,
     comboTimer: 0,
     bestCombo: 0,
     maxHeight: 0,
+    // Farmer HEAT: noise draws Bram faster. Running and gobbling corn
+    // raise it; standing still on a platform (hiding) cools it down.
+    // At 75+ Bram goes into a RAGE and climbs much faster.
+    heat: 0,
+    stillTime: 0,
+    // Fork state: which shaft the turkey is in, and every route it
+    // picked this climb (shown on the end screen: reason to replay).
+    route: null,
+    forkName: null,
+    routesTaken: new Set(),
+    inFork: false,
     cameraY: 0,
     shake: 0,
     over: false,
@@ -224,6 +270,8 @@ export function stepWorld(world, move, jumpHeld, jumpPressed) {
         world.comboTimer = 4;
         world.bestCombo = Math.max(world.bestCombo, world.combo);
         world.score += SCORE.corn * world.combo;
+        // Gobbling is loud: corn raises Bram's heat.
+        world.heat = Math.min(100, world.heat + 8);
         sfx.gobble();
       } else if (pickup.kind === 'feather') {
         player.featherUntil = world.time + 8;
@@ -282,15 +330,47 @@ export function stepWorld(world, move, jumpHeld, jumpPressed) {
   }
   world.pumpkins = world.pumpkins.filter((p) => p.y > world.cameraY - 160);
 
+  // --- farmer HEAT: running and panic raise it, hiding cools it ---
+  const running = Math.abs(player.vx) > 300;
+  if (player.onGround && move === 0) {
+    world.heat = Math.max(0, world.heat - 12 * dt);
+    world.stillTime += dt;
+  } else {
+    world.stillTime = 0;
+    if (running) world.heat = Math.min(100, world.heat + 7 * dt);
+    else world.heat = Math.max(0, world.heat - 2 * dt);
+  }
+
+  // --- fork tracking: which shaft the turkey is climbing ---
+  const forkNow = FORKS.find((f) => metres >= f.from && metres < f.to);
+  if (forkNow) {
+    const side = player.x + PLAYER.width / 2 < VIEW.width / 2 ? 'left' : 'right';
+    world.inFork = true;
+    world.route = side;
+    world.forkName = forkNow.name;
+    world.routesTaken.add(`${forkNow.name}: ${side === 'left' ? forkNow.left : forkNow.right}`);
+  } else {
+    world.inFork = false;
+  }
+
   // --- the farmer climbs after the turkey ---
   const farmer = world.farmer;
   const gap = player.y - farmer.y;
   const catchUp = gap > 1100 ? 1.5 : gap > 700 ? 1.15 : 1;
-  farmer.speed = (FARMER.baseClimb + world.maxHeight * 0.22) * catchUp;
+  // Bram SEARCHES: if the turkey hides still for a while and he is far
+  // behind, he stops climbing and sweeps side to side looking for it —
+  // and the player can slip away while he searches.
+  farmer.searching = world.stillTime > 1.5 && gap > 400;
+  const rage = world.heat >= 75 ? 1.25 : 1;
+  farmer.speed = (FARMER.baseClimb + world.maxHeight * 0.22) * catchUp * (1 + world.heat / 200) * rage * (farmer.searching ? 0.3 : 1);
   farmer.y += farmer.speed * dt;
   farmer.phase += dt;
-  const chase = Math.max(-1, Math.min(1, (cx - farmer.x) / 260));
-  farmer.x += chase * 150 * dt;
+  if (farmer.searching) {
+    farmer.x = VIEW.width / 2 + Math.sin(world.time * 1.2) * 320;
+  } else {
+    const chase = Math.max(-1, Math.min(1, (cx - farmer.x) / 260));
+    farmer.x += chase * 150 * dt;
+  }
   if (farmer.lunging > 0) farmer.lunging -= dt;
   const near = gap < 260;
   player.panicked = near;

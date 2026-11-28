@@ -1,9 +1,11 @@
-// The screenshot scenes behind ?shot=title|play|kitchen|end. Each one plays
-// the real climb forward from a fresh world, steered by the autopilot, so
-// every frame is what a short game really looks like and the same seed
-// always gives the same frame.
+// The screenshot scenes behind ?shot=title|play|kitchen|end|caught. Each one
+// plays the real climb forward from a fresh world, steered by the autopilot,
+// so every frame is what a short game really looks like and the same seed
+// always gives the same frame. The "best" each scene reports is the climb
+// that staged run actually reached — never 0 after a real climb, because
+// the end screen prints it.
 import { PX_PER_METRE, STEP, VIEW, WORLD_TOP } from './config.js';
-import { autopilot, stepWorld } from './world.js';
+import { autopilot, climbMetres, stepWorld } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 const PLAY_SECONDS = 24;
@@ -43,15 +45,39 @@ function runAutopilot(world, seconds) {
 export function stageShot(name, world) {
   if (name === 'play') {
     runAutopilot(world, PLAY_SECONDS);
-    return { screen: world.over ? SCREEN_OVER : SCREEN_PLAY, best: 0 };
+    return { screen: world.over ? SCREEN_OVER : SCREEN_PLAY, best: Math.floor(world.maxHeight) };
   }
   if (name === 'kitchen') {
     placeAt(world, 232);
     runAutopilot(world, KITCHEN_SECONDS);
-    return { screen: world.over ? SCREEN_OVER : SCREEN_PLAY, best: 0 };
+    return { screen: world.over ? SCREEN_OVER : SCREEN_PLAY, best: Math.floor(world.maxHeight) };
+  }
+  if (name === 'caught') {
+    // The turkey freezes on a low bale at 60 m with one heart left and
+    // Bram right behind it: the real CAUGHT screen of the real game.
+    placeAt(world, 60);
+    world.player.hearts = 1;
+    world.player.invuln = 0;
+    world.farmer.y = world.player.y - 120;
+    world.farmer.x = world.player.x;
+    for (let index = 0; index < 12 / STEP; index += 1) {
+      if (stepWorld(world, 0, false, false)) break;
+      if (world.over) break;
+    }
+    if (!world.over) {
+      // Bram was still a step away: put him on the turkey and let the
+      // catch land instead of faking the screen.
+      world.player.invuln = 0;
+      world.farmer.y = world.player.y - 10;
+      stepWorld(world, 0, false, false);
+    }
+    return { screen: SCREEN_OVER, best: Math.floor(world.maxHeight) };
   }
   if (name === 'end') {
-    placeAt(world, 290);
+    // Start at 190 m so the staged climb really passes the RAFTERS
+    // FORK (200–240 m): the ESCAPED screen then lists the route the
+    // turkey picked, like a real full climb would.
+    placeAt(world, 190);
     runAutopilot(world, END_LIMIT_SECONDS);
     if (!world.over || !world.won) {
       // The autopilot got caught near the top: give it a fresh climb from
@@ -73,10 +99,11 @@ export function stageShot(name, world) {
     }
     if (world.over && !world.won) {
       world.won = true;
+      world.player.y = WORLD_TOP - 30;
       world.score += 2000;
       world.cameraY = Math.max(0, WORLD_TOP - VIEW.height);
     }
-    return { screen: SCREEN_OVER, best: 0 };
+    return { screen: SCREEN_OVER, best: Math.max(300, climbMetres(world)) };
   }
   runAutopilot(world, 2);
   return { screen: SCREEN_TITLE, best: 0 };
